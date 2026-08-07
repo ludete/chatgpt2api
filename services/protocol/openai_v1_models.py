@@ -5,6 +5,7 @@ from typing import Any
 from services.account_service import account_service
 from services.model_service import model_catalog_service
 from utils.helper import CODEX_IMAGE_MODEL
+from utils.log import logger
 
 
 def list_models() -> dict[str, Any]:
@@ -50,4 +51,9 @@ def list_models() -> dict[str, Any]:
                 "root": model,
                 "parent": None,
             })
+    logger.debug({
+        "event": "models_public_response",
+        "model_count": len(data),
+        "model_ids": [str(item.get("id") or "") for item in data if isinstance(item, dict)],
+    })
     return result

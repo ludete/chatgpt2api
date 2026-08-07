@@ -2741,9 +2741,19 @@ class OpenAIBackendAPI:
             timeout=30,
         )
         ensure_ok(response, context)
+        payload = response.json()
+        logger.debug({
+            "event": "models_upstream_response",
+            "context": context,
+            "authenticated": bool(self.access_token),
+            "account_type": self.account.get("type"),
+            "response": payload,
+        })
+        raw_models = payload.get("models", [])
+        raw_models = raw_models if isinstance(raw_models, list) else []
         data = []
         seen = set()
-        for item in response.json().get("models", []):
+        for item in raw_models:
             if not isinstance(item, dict):
                 continue
             slug = str(item.get("slug", "")).strip()
@@ -2760,4 +2770,13 @@ class OpenAIBackendAPI:
                 "parent": None,
             })
         data.sort(key=lambda item: item["id"])
-        return {"object": "list", "data": data}
+        result = {"object": "list", "data": data}
+        logger.debug({
+            "event": "models_backend_filtered",
+            "context": context,
+            "account_type": self.account.get("type"),
+            "raw_model_count": len(raw_models),
+            "filtered_model_count": len(data),
+            "response": result,
+        })
+        return result

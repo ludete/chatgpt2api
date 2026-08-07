@@ -6,6 +6,7 @@ from unittest import mock
 
 import requests
 
+from services.openai_backend_api import OpenAIBackendAPI
 from services.protocol import openai_v1_models
 
 
@@ -14,6 +15,62 @@ BASE_URL = "http://localhost:8000"
 
 
 class ModelListTests(unittest.TestCase):
+    def test_backend_logs_raw_and_filtered_model_responses(self):
+        payload = {
+            "models": [
+                {"slug": "model-b", "title": "Model B", "created": 2},
+                {"slug": "model-a", "title": "Model A", "created": 1},
+                {"slug": "model-a", "title": "Duplicate"},
+            ],
+            "categories": ["reasoning"],
+        }
+        response = mock.Mock(status_code=200)
+        response.json.return_value = payload
+        backend = object.__new__(OpenAIBackendAPI)
+        backend.access_token = "secret"
+        backend.account = {"type": "Pro"}
+        backend.base_url = "https://chatgpt.com"
+        backend.session = mock.Mock()
+        backend.session.get.return_value = response
+        backend._bootstrap = mock.Mock()
+        backend._headers = mock.Mock(return_value={})
+
+        with mock.patch("utils.log.logger.debug") as debug:
+            result = backend.list_models()
+
+        self.assertEqual([item["id"] for item in result["data"]], ["model-a", "model-b"])
+        events = [call.args[0] for call in debug.call_args_list]
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["event"], "models_upstream_response")
+        self.assertIs(events[0]["response"], payload)
+        self.assertEqual(events[1], {
+            "event": "models_backend_filtered",
+            "context": "auth_models",
+            "account_type": "Pro",
+            "raw_model_count": 3,
+            "filtered_model_count": 2,
+            "response": result,
+        })
+
+    def test_public_model_log_contains_only_count_and_ids(self):
+        with (
+            mock.patch.object(
+                openai_v1_models.model_catalog_service,
+                "list_models",
+                return_value={"object": "list", "data": [{"id": "model-a"}]},
+            ),
+            mock.patch.object(openai_v1_models.account_service, "list_accounts", return_value=[]),
+            mock.patch("utils.log.logger.debug") as debug,
+        ):
+            result = openai_v1_models.list_models()
+
+        self.assertEqual(result["data"], [{"id": "model-a"}])
+        debug.assert_called_once_with({
+            "event": "models_public_response",
+            "model_count": 1,
+            "model_ids": ["model-a"],
+        })
+
     def test_list_models_only_returns_image_models_backed_by_account_types(self):
         with (
             mock.patch.object(

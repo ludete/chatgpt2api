@@ -2582,10 +2582,53 @@ class OpenAIBackendAPI:
             stream=True,
         )
         ensure_ok(response, path)
+        resume_token = ""
+        conversation_id = ""
+        stream_handoff = False
         try:
-            yield from iter_sse_payloads(response)
+            for event in iter_sse_payloads(response):
+                if event == "[DONE]":
+                    if not stream_handoff:
+                        yield event
+                    break
+                yield event
+                try:
+                    event_data = json.loads(event)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(event_data, dict):
+                    continue
+                event_type = str(event_data.get("type") or "")
+                if event_type == "resume_conversation_token":
+                    resume_token = str(event_data.get("token") or "")
+                    conversation_id = str(event_data.get("conversation_id") or "")
+                elif event_type == "stream_handoff":
+                    stream_handoff = True
         finally:
             response.close()
+
+        if not stream_handoff:
+            return
+        if not resume_token or not conversation_id:
+            raise RuntimeError("stream handoff missing resume token or conversation ID")
+
+        resume_path = "/backend-api/f/conversation/resume"
+        resumed_response = self.session.post(
+            self.base_url + resume_path,
+            headers=self._headers(resume_path, {
+                "Accept": "text/event-stream",
+                "Content-Type": "application/json",
+                "X-Conduit-Token": resume_token,
+            }),
+            json={"conversation_id": conversation_id, "offset": 0},
+            timeout=300,
+            stream=True,
+        )
+        try:
+            ensure_ok(resumed_response, resume_path)
+            yield from iter_sse_payloads(resumed_response)
+        finally:
+            resumed_response.close()
 
     def _report_progress(self, step: str) -> None:
         """Report progress step to the callback if set."""

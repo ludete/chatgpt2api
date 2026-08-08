@@ -338,6 +338,58 @@ class ChatCompletionCacheTests(unittest.TestCase):
 
         self.assertEqual("".join(deltas), "Final answer.")
 
+    def test_stream_logs_upstream_model_slug_once(self) -> None:
+        event = {
+            "conversation_id": "conversation-1",
+            "message": {
+                "author": {"role": "assistant"},
+                "content": {"content_type": "text", "parts": ["Answer."]},
+                "metadata": {"model_slug": "gpt-5-6-pro"},
+            },
+        }
+        payloads = iter([json.dumps(event), json.dumps(event), "[DONE]"])
+
+        with mock.patch("services.protocol.conversation.logger.info") as info:
+            list(iter_conversation_payloads(payloads))
+
+        info.assert_called_once_with({
+            "event": "upstream_model_slug",
+            "conversation_id": "conversation-1",
+            "model_slug": "gpt-5-6-pro",
+            "source": "message.metadata",
+        })
+
+    def test_stream_logs_server_metadata_model_slug(self) -> None:
+        payloads = iter([
+            json.dumps({
+                "type": "server_ste_metadata",
+                "conversation_id": "conversation-1",
+                "metadata": {"model_slug": "gpt-5-6-pro"},
+            }),
+            json.dumps({
+                "message": {"metadata": {"model_slug": "gpt-5-6-pro"}},
+            }),
+            "[DONE]",
+        ])
+
+        with mock.patch("services.protocol.conversation.logger.info") as info:
+            list(iter_conversation_payloads(payloads))
+
+        self.assertEqual(info.call_args_list, [
+            mock.call({
+                "event": "upstream_model_slug",
+                "conversation_id": "conversation-1",
+                "model_slug": "gpt-5-6-pro",
+                "source": "server_ste_metadata.metadata",
+            }),
+            mock.call({
+                "event": "upstream_model_slug",
+                "conversation_id": "conversation-1",
+                "model_slug": "gpt-5-6-pro",
+                "source": "message.metadata",
+            }),
+        ])
+
     def test_stream_ignores_hidden_and_non_final_assistant_messages(self) -> None:
         events = [
             {

@@ -645,6 +645,7 @@ def conversation_base_event(event_type: str, state: ConversationState, **extra: 
 def iter_conversation_payloads(payloads: Iterator[str], history_text: str = "",
                                history_messages: list[str] | None = None) -> Iterator[dict[str, Any]]:
     state = ConversationState()
+    logged_model_metadata: set[tuple[str, str]] = set()
     history_messages = history_messages or []
     history_index = 0
     for payload in payloads:
@@ -664,6 +665,23 @@ def iter_conversation_payloads(payloads: Iterator[str], history_text: str = "",
             yield conversation_base_event("conversation.event", state, raw=event)
             continue
         update_conversation_state(state, payload, event)
+        metadata_candidates = []
+        if event.get("type") == "server_ste_metadata":
+            metadata_candidates.append(("server_ste_metadata.metadata", event.get("metadata")))
+        for candidate in (event, event.get("v")):
+            message = candidate.get("message") if isinstance(candidate, dict) else None
+            metadata_candidates.append(("message.metadata", message.get("metadata") if isinstance(message, dict) else None))
+        for source, metadata in metadata_candidates:
+            model_slug = str(metadata.get("model_slug") or "").strip() if isinstance(metadata, dict) else ""
+            model_metadata = (source, model_slug)
+            if model_slug and model_metadata not in logged_model_metadata:
+                logged_model_metadata.add(model_metadata)
+                logger.info({
+                    "event": "upstream_model_slug",
+                    "conversation_id": state.conversation_id,
+                    "model_slug": model_slug,
+                    "source": source,
+                })
         if history_index < len(history_messages) and event_assistant_text(event, history_text) == history_messages[history_index]:
             history_index += 1
             state.raw_text = ""

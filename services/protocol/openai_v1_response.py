@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, wait
 import time
 import uuid
 from typing import Any, Iterable, Iterator
@@ -43,6 +44,7 @@ TOOL_UNAVAILABLE_SYSTEM_MESSAGE = (
 )
 
 RESPONSE_CONTENT_PART_TYPES = {"text", "input_text", "output_text", "image_url", "input_image", "image"}
+WEB_SEARCH_HEARTBEAT_SECS = 10.0
 
 
 def normalize_thinking_effort(value: object) -> str:
@@ -338,7 +340,17 @@ def stream_web_search_response(body: dict[str, Any], messages: list[dict[str, An
     yield {"type": "response.output_item.added", "output_index": 0, "item": searching_item}
     yield {"type": "response.web_search_call.in_progress", "output_index": 0, "item_id": search_id}
     yield {"type": "response.web_search_call.searching", "output_index": 0, "item_id": search_id}
-    result = run_web_search(query)
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="web-search")
+    future = executor.submit(run_web_search, query)
+    try:
+        while True:
+            done, _ = wait((future,), timeout=WEB_SEARCH_HEARTBEAT_SECS)
+            if future in done:
+                result = future.result()
+                break
+            yield {"type": "response.web_search_call.searching", "output_index": 0, "item_id": search_id}
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     search_item = web_search_call_item(query, search_id, "completed", normalized_sources(result))
     yield {"type": "response.web_search_call.completed", "output_index": 0, "item_id": search_id}
     yield {"type": "response.output_item.done", "output_index": 0, "item": search_item}

@@ -73,7 +73,7 @@ CODEX_RESPONSES_MODEL = "gpt-5.5"
 SEARCH_MODEL = "gpt-5-5"
 SEARCH_TIMEOUT_SECS = 300.0
 SEARCH_POLL_INTERVAL_SECS = 3.0
-SEARCH_DONE_STATUS = {"finished_successfully", "finished_partial_completion"}
+SEARCH_DONE_STATUS = {"stop", "finished_successfully", "finished_partial_completion"}
 SEARCH_CONVERSATION_ID_RE = re.compile(r'"conversation_id"\s*:\s*"([^"]+)"')
 SEARCH_URL_RE = re.compile(r"https?://[^\s\"'<>）)\]}]+")
 EDITABLE_FILE_MODEL = "gpt-5-5-thinking"
@@ -1931,7 +1931,7 @@ class OpenAIBackendAPI:
                 if stable_hits >= 2:
                     return last_result
             time.sleep(poll_interval_secs)
-        if last_result:
+        if last_result and last_result.get("answer"):
             return last_result
         raise RuntimeError(f"timed out waiting for search result: {conversation_id}")
 
@@ -1948,7 +1948,12 @@ class OpenAIBackendAPI:
         messages = []
         for node in (conversation.get("mapping") or {}).values():
             message = (node or {}).get("message") or {}
-            if ((message.get("author") or {}).get("role") or "") == "assistant":
+            content = message.get("content") if isinstance(message.get("content"), dict) else {}
+            if (
+                    ((message.get("author") or {}).get("role") or "") == "assistant"
+                    and content.get("content_type") == "text"
+                    and self._search_message_text(message)
+            ):
                 messages.append(message)
         message = max(messages, key=lambda item: float(item.get("create_time") or 0.0)) if messages else {}
         metadata = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}

@@ -49,12 +49,11 @@ WEB_SEARCH_HEARTBEAT_SECS = 10.0
 
 def normalize_thinking_effort(value: object) -> str:
     normalized = str(value or "").strip().lower()
-    if normalized in {"", "none"}:
-        return ""
-    if normalized in {"low", "medium", "high"}:
+    if normalized in {
+        "none", "auto", "minimal", "low", "medium", "high",
+        "xhigh", "max", "ultra", "standard", "extended",
+    }:
         return normalized
-    if normalized in {"xhigh", "extended"}:
-        return "extended"
     return ""
 
 

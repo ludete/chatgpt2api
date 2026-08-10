@@ -13,6 +13,8 @@ data
 config.json
 edit
 
+docs/superpowers
+
 docker-compose-local.yml
 
 .claude/settings.local.json

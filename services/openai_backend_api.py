@@ -512,11 +512,17 @@ class OpenAIBackendAPI:
         normalized = str(value or "").strip().lower()
         if normalized in {"", "none", "auto"}:
             return ""
-        if normalized in {"low", "medium", "high", "standard", "max"}:
-            return normalized
-        if normalized in {"xhigh", "extended"}:
-            return "extended"
-        return ""
+        return {
+            "minimal": "standard",
+            "low": "standard",
+            "medium": "standard",
+            "standard": "standard",
+            "high": "extended",
+            "xhigh": "extended",
+            "extended": "extended",
+            "max": "max",
+            "ultra": "max",
+        }.get(normalized, "")
 
     def _conversation_payload(
             self,

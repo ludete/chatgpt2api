@@ -78,47 +78,49 @@ class ChatCompletionCacheTests(unittest.TestCase):
         self.assertNotEqual(default_key, reasoning_key)
         self.assertNotEqual(thinking_key, reasoning_key)
 
-    def test_chat_completion_reasoning_effort_reaches_conversation_request(self) -> None:
-        captured_efforts: list[str] = []
+    def test_chat_completion_preserves_reasoning_effort_for_web_adapter(self) -> None:
+        for effort in ("minimal", "medium", "xhigh", "max", "ultra"):
+            with self.subTest(effort=effort):
+                captured_efforts: list[str] = []
 
-        def fake_collect_text(_backend, request):
-            captured_efforts.append(request.thinking_effort)
-            return "ok"
+                def fake_collect_text(_backend, request):
+                    captured_efforts.append(request.thinking_effort)
+                    return "ok"
 
-        body = {
-            "model": "auto",
-            "reasoning_effort": "xhigh",
-            "messages": [{"role": "user", "content": "use more reasoning"}],
-        }
+                body = {
+                    "model": "auto",
+                    "reasoning_effort": effort,
+                    "messages": [{"role": "user", "content": "use reasoning"}],
+                }
+                with (
+                    mock.patch("services.protocol.openai_v1_chat_complete.text_backend", return_value=object()),
+                    mock.patch("services.protocol.openai_v1_chat_complete.collect_text", side_effect=fake_collect_text),
+                ):
+                    openai_v1_chat_complete.handle(body)
 
-        with (
-            mock.patch("services.protocol.openai_v1_chat_complete.text_backend", return_value=object()),
-            mock.patch("services.protocol.openai_v1_chat_complete.collect_text", side_effect=fake_collect_text),
-        ):
-            openai_v1_chat_complete.handle(body)
+                self.assertEqual(captured_efforts, [effort])
 
-        self.assertEqual(captured_efforts, ["extended"])
+    def test_responses_preserves_reasoning_effort_for_web_adapter(self) -> None:
+        for effort in ("minimal", "medium", "xhigh", "max", "ultra"):
+            with self.subTest(effort=effort):
+                captured_efforts: list[str] = []
 
-    def test_responses_reasoning_effort_reaches_conversation_request(self) -> None:
-        captured_efforts: list[str] = []
+                def fake_stream_text_deltas(_backend, request):
+                    captured_efforts.append(request.thinking_effort)
+                    yield "ok"
 
-        def fake_stream_text_deltas(_backend, request):
-            captured_efforts.append(request.thinking_effort)
-            yield "ok"
+                body = {
+                    "model": "auto",
+                    "input": "use reasoning",
+                    "reasoning": {"effort": effort},
+                }
+                with (
+                    mock.patch("services.protocol.openai_v1_response.text_backend", return_value=object()),
+                    mock.patch("services.protocol.openai_v1_response.stream_text_deltas", side_effect=fake_stream_text_deltas),
+                ):
+                    openai_v1_response.handle(body)
 
-        body = {
-            "model": "auto",
-            "input": "use more reasoning",
-            "reasoning": {"effort": "xhigh"},
-        }
-
-        with (
-            mock.patch("services.protocol.openai_v1_response.text_backend", return_value=object()),
-            mock.patch("services.protocol.openai_v1_response.stream_text_deltas", side_effect=fake_stream_text_deltas),
-        ):
-            openai_v1_response.handle(body)
-
-        self.assertEqual(captured_efforts, ["extended"])
+                self.assertEqual(captured_efforts, [effort])
 
     def test_repeated_stream_text_completion_replays_cached_chunks(self) -> None:
         calls = 0

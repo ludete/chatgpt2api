@@ -35,11 +35,13 @@ class ModelListTests(unittest.TestCase):
         backend._bootstrap = mock.Mock()
         backend._headers = mock.Mock(return_value={})
 
+        captured: list[dict[str, object]] = []
         with mock.patch("utils.log.logger.debug") as debug:
-            result = backend.list_models()
+            result = backend.list_models(event_sink=captured.append)
 
         self.assertEqual([item["id"] for item in result["data"]], ["model-a", "model-b"])
         events = [call.args[0] for call in debug.call_args_list]
+        self.assertEqual(captured, events)
         self.assertEqual(len(events), 2)
         self.assertEqual(events[0]["event"], "models_upstream_response")
         self.assertIs(events[0]["response"], payload)
@@ -52,7 +54,8 @@ class ModelListTests(unittest.TestCase):
             "response": result,
         })
 
-    def test_public_model_log_contains_only_count_and_ids(self):
+    def test_public_model_log_is_forwarded_to_event_sink(self):
+        captured: list[dict[str, object]] = []
         with (
             mock.patch.object(
                 openai_v1_models.model_catalog_service,
@@ -62,14 +65,16 @@ class ModelListTests(unittest.TestCase):
             mock.patch.object(openai_v1_models.account_service, "list_accounts", return_value=[]),
             mock.patch("utils.log.logger.debug") as debug,
         ):
-            result = openai_v1_models.list_models()
+            result = openai_v1_models.list_models(event_sink=captured.append)
 
         self.assertEqual(result["data"], [{"id": "model-a"}])
-        debug.assert_called_once_with({
+        expected = {
             "event": "models_public_response",
             "model_count": 1,
             "model_ids": ["model-a"],
-        })
+        }
+        debug.assert_called_once_with(expected)
+        self.assertEqual(captured, [expected])
 
     def test_list_models_only_returns_image_models_backed_by_account_types(self):
         with (

@@ -29,17 +29,28 @@ def model_list(*model_ids: str) -> dict:
 
 
 class FakeBackend:
-    def __init__(self, access_token: str, outcomes: dict[str, object], calls: list[str], closed: list[str]) -> None:
+    def __init__(
+        self,
+        access_token: str,
+        outcomes: dict[str, object],
+        calls: list[str],
+        closed: list[str],
+        sink_values: list[object],
+    ) -> None:
         self.access_token = access_token
         self._outcomes = outcomes
         self._calls = calls
         self._closed = closed
+        self._sink_values = sink_values
 
-    def list_models(self) -> dict:
+    def list_models(self, event_sink=None) -> dict:
         self._calls.append(self.access_token)
+        self._sink_values.append(event_sink)
         outcome = self._outcomes[self.access_token]
         if isinstance(outcome, Exception):
             raise outcome
+        if event_sink is not None:
+            event_sink({"event": "fake_models", "access_token": self.access_token})
         return outcome
 
     def close(self) -> None:
@@ -66,6 +77,7 @@ class ModelCatalogServiceTests(unittest.TestCase):
         self.now = 1000.0
         self.calls: list[str] = []
         self.closed: list[str] = []
+        self.sink_values: list[object] = []
         self.outcomes: dict[str, object] = {
             "": model_list("anon", "shared"),
             "free-bad": RuntimeError("expired"),
@@ -76,7 +88,7 @@ class ModelCatalogServiceTests(unittest.TestCase):
         self.catalog = ModelCatalogService(
             self.accounts,
             backend_factory=lambda access_token="": FakeBackend(
-                access_token, self.outcomes, self.calls, self.closed
+                access_token, self.outcomes, self.calls, self.closed, self.sink_values
             ),
             cache_ttl_seconds=300,
             clock=lambda: self.now,
@@ -108,6 +120,36 @@ class ModelCatalogServiceTests(unittest.TestCase):
 
         self.assertEqual(self.calls.count("pro"), 1)
         self.assertEqual(self.calls.count(""), 1)
+
+    def test_event_sink_runs_only_when_explicit_list_refreshes_catalog(self) -> None:
+        events: list[dict[str, object]] = []
+        sink = events.append
+
+        self.catalog.list_models(event_sink=sink)
+        first_event_count = len(events)
+        first_sink_count = len(self.sink_values)
+        self.catalog.list_models(event_sink=sink)
+
+        self.assertGreater(first_event_count, 0)
+        self.assertEqual(len(events), first_event_count)
+        self.assertEqual(len(self.sink_values), first_sink_count)
+
+        route_catalog = ModelCatalogService(
+            self.accounts,
+            backend_factory=lambda access_token="": FakeBackend(
+                access_token,
+                self.outcomes,
+                self.calls,
+                self.closed,
+                self.sink_values,
+            ),
+            cache_ttl_seconds=300,
+            clock=lambda: self.now,
+        )
+        route_sink_start = len(self.sink_values)
+        route_catalog.route_for_model("pro-only")
+
+        self.assertTrue(all(value is None for value in self.sink_values[route_sink_start:]))
 
     def test_concurrent_readers_share_one_catalog_refresh(self) -> None:
         with ThreadPoolExecutor(max_workers=8) as executor:

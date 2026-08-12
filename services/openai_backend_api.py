@@ -21,6 +21,7 @@ from curl_cffi import requests
 from PIL import Image
 
 from services.account_service import account_service
+from services.model_events import ModelEventSink, emit_model_event
 from services.config import config
 from services.proxy_service import proxy_settings
 from utils.helper import UpstreamHTTPError, ensure_ok, iter_sse_payloads, new_uuid, split_image_model
@@ -2781,7 +2782,7 @@ class OpenAIBackendAPI:
             return "/backend-api/conversation", "Asia/Shanghai"
         return "/backend-anon/conversation", "America/Los_Angeles"
 
-    def list_models(self) -> Dict[str, Any]:
+    def list_models(self, event_sink: ModelEventSink | None = None) -> Dict[str, Any]:
         """返回当前模式下可用模型，格式对齐 OpenAI `/v1/models`。"""
         self._bootstrap()
         path = "/backend-api/models?history_and_training_disabled=false" if self.access_token else (
@@ -2796,13 +2797,13 @@ class OpenAIBackendAPI:
         )
         ensure_ok(response, context)
         payload = response.json()
-        logger.debug({
+        emit_model_event({
             "event": "models_upstream_response",
             "context": context,
             "authenticated": bool(self.access_token),
             "account_type": self.account.get("type"),
             "response": payload,
-        })
+        }, event_sink)
         raw_models = payload.get("models", [])
         raw_models = raw_models if isinstance(raw_models, list) else []
         data = []
@@ -2825,12 +2826,12 @@ class OpenAIBackendAPI:
             })
         data.sort(key=lambda item: item["id"])
         result = {"object": "list", "data": data}
-        logger.debug({
+        emit_model_event({
             "event": "models_backend_filtered",
             "context": context,
             "account_type": self.account.get("type"),
             "raw_model_count": len(raw_models),
             "filtered_model_count": len(data),
             "response": result,
-        })
+        }, event_sink)
         return result

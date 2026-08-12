@@ -3,13 +3,13 @@ from __future__ import annotations
 from typing import Any
 
 from services.account_service import account_service
+from services.model_events import ModelEventSink, emit_model_event
 from services.model_service import model_catalog_service
 from utils.helper import CODEX_IMAGE_MODEL
-from utils.log import logger
 
 
-def list_models() -> dict[str, Any]:
-    result = model_catalog_service.list_models()
+def list_models(event_sink: ModelEventSink | None = None) -> dict[str, Any]:
+    result = model_catalog_service.list_models(event_sink=event_sink)
     data = result.get("data")
     if not isinstance(data, list):
         return result
@@ -51,9 +51,9 @@ def list_models() -> dict[str, Any]:
                 "root": model,
                 "parent": None,
             })
-    logger.debug({
+    emit_model_event({
         "event": "models_public_response",
         "model_count": len(data),
         "model_ids": [str(item.get("id") or "") for item in data if isinstance(item, dict)],
-    })
+    }, event_sink)
     return result

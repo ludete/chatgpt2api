@@ -8,6 +8,7 @@ from threading import RLock
 from typing import Any
 
 from services.account_service import AccountService, account_service
+from services.model_events import ModelEventSink
 from services.openai_backend_api import OpenAIBackendAPI
 from utils.log import logger
 
@@ -74,10 +75,14 @@ class ModelCatalogService:
             for account_type, tokens in sorted(groups.items())
         )
 
-    def _fetch_models(self, access_token: str = "") -> dict[str, dict[str, Any]]:
+    def _fetch_models(
+        self,
+        access_token: str = "",
+        event_sink: ModelEventSink | None = None,
+    ) -> dict[str, dict[str, Any]]:
         backend = self._backend_factory(access_token=access_token)
         try:
-            return self._model_map(backend.list_models())
+            return self._model_map(backend.list_models(event_sink=event_sink))
         finally:
             backend.close()
 
@@ -85,6 +90,7 @@ class ModelCatalogService:
         self,
         account_type: str,
         access_tokens: list[str],
+        event_sink: ModelEventSink | None = None,
     ) -> dict[str, dict[str, Any]] | None:
         attempted_tokens: set[str] = set()
         last_error: Exception | None = None
@@ -97,7 +103,7 @@ class ModelCatalogService:
                 if resolved_token in attempted_tokens:
                     continue
                 attempted_tokens.add(resolved_token)
-                return self._fetch_models(resolved_token)
+                return self._fetch_models(resolved_token, event_sink)
             except Exception as exc:  # noqa: BLE001 - try the next account for any upstream failure
                 last_error = exc
         if last_error is not None:
@@ -108,15 +114,21 @@ class ModelCatalogService:
             })
         return None
 
-    def _refresh(self, groups: dict[str, list[str]], signature: tuple[tuple[str, int], ...]) -> None:
+    def _refresh(
+        self,
+        groups: dict[str, list[str]],
+        signature: tuple[tuple[str, int], ...],
+        event_sink: ModelEventSink | None = None,
+    ) -> None:
         models_by_account_type: dict[str, dict[str, dict[str, Any]]] = {}
         with ThreadPoolExecutor(max_workers=min(4, len(groups) + 1)) as executor:
-            anonymous_future = executor.submit(self._fetch_models)
+            anonymous_future = executor.submit(self._fetch_models, "", event_sink)
             account_futures = {
                 account_type: executor.submit(
                     self._fetch_account_type_models,
                     account_type,
                     access_tokens,
+                    event_sink,
                 )
                 for account_type, access_tokens in groups.items()
             }
@@ -141,16 +153,16 @@ class ModelCatalogService:
         self._account_signature = signature
         self._expires_at = self._clock() + self._cache_ttl_seconds
 
-    def _ensure_catalog(self) -> None:
+    def _ensure_catalog(self, event_sink: ModelEventSink | None = None) -> None:
         groups = self._active_accounts_by_type()
         signature = self._signature(groups)
         with self._lock:
             if signature == self._account_signature and self._clock() < self._expires_at:
                 return
-            self._refresh(groups, signature)
+            self._refresh(groups, signature, event_sink)
 
-    def list_models(self) -> dict[str, Any]:
-        self._ensure_catalog()
+    def list_models(self, event_sink: ModelEventSink | None = None) -> dict[str, Any]:
+        self._ensure_catalog(event_sink)
         with self._lock:
             union: dict[str, dict[str, Any]] = {
                 model_id: dict(item)

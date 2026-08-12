@@ -10,6 +10,7 @@ from api.support import require_identity, resolve_image_base_url
 from services.content_filter import check_request, request_shape, request_text
 from services.editable_file_task_service import editable_file_task_service
 from services.log_service import LoggedCall
+from services.model_debug_log import ModelDebugLogCollector
 from services.protocol import (
     anthropic_v1_messages,
     openai_v1_chat_complete,
@@ -19,6 +20,7 @@ from services.protocol import (
     openai_v1_response,
     openai_search,
 )
+from utils.log import logger
 
 
 class ImageGenerationRequest(BaseModel):
@@ -82,11 +84,18 @@ def create_router() -> APIRouter:
 
     @router.get("/v1/models")
     async def list_models(authorization: str | None = Header(default=None)):
-        require_identity(authorization)
+        identity = require_identity(authorization)
+        collector = ModelDebugLogCollector(identity) if logger.enabled("debug") else None
+        status = "success"
         try:
-            return await run_in_threadpool(openai_v1_models.list_models)
+            event_sink = collector.capture if collector is not None else None
+            return await run_in_threadpool(openai_v1_models.list_models, event_sink)
         except Exception as exc:
+            status = "failed"
             raise HTTPException(status_code=502, detail={"error": str(exc)}) from exc
+        finally:
+            if collector is not None:
+                collector.flush(status=status)
 
     @router.post("/v1/images/generations")
     async def generate_images(

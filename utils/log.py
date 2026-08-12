@@ -27,6 +27,9 @@ class Logger:
             levels = set()
         return level in (levels or {"info", "warning", "error"})
 
+    def enabled(self, level: str) -> bool:
+        return self._enabled(level)
+
     def _mask_string(self, value: str, keep: int = 10) -> str:
         if len(value) <= keep:
             return value
@@ -83,6 +86,9 @@ class Logger:
         if isinstance(value, str):
             return self._sanitize_string(value)
         return value
+
+    def sanitize(self, value: Any) -> Any:
+        return self._sanitize(value)
 
     def _message(self, value: Any) -> str:
         sanitized = self._sanitize(value)
